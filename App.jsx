@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import {
   loadEntry, saveEntry, loadAllForMonth, getMonthsWithData,
   loadNeeds, addNeed, updateNeed, deleteNeed,
+  loadWeeklyRange, saveWeeklyEntry,
 } from "./supabase.js";
 const HOUSES = [
   "Joshua House",
@@ -45,6 +46,38 @@ function parseLocalDate(dateStr) {
   if (!dateStr) return null;
   const [y, m, d] = dateStr.slice(0, 10).split("-").map(Number);
   return new Date(y, m - 1, d);
+}
+// ── week helpers ──────────────────────────────────────────────────────────────
+// A week is identified by its Monday, as a local "YYYY-MM-DD" string.
+function toDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function mondayOf(d) {
+  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
+  return m;
+}
+// Weeks belong to the month their Monday falls in, so every week appears under exactly one month.
+function weeksInMonth(year, month) {
+  const d = new Date(year, month, 1);
+  d.setDate(d.getDate() + ((8 - d.getDay()) % 7)); // first Monday on or after the 1st
+  const weeks = [];
+  while (d.getMonth() === month) {
+    weeks.push(toDateStr(d));
+    d.setDate(d.getDate() + 7);
+  }
+  return weeks;
+}
+function defaultWeekFor(year, month) {
+  const weeks = weeksInMonth(year, month);
+  const thisWeek = toDateStr(mondayOf(new Date()));
+  return weeks.includes(thisWeek) ? thisWeek : weeks[0];
+}
+function weekLabel(weekStart) {
+  const start = parseLocalDate(weekStart);
+  const end = new Date(start); end.setDate(end.getDate() + 6);
+  const fmt = d => `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
+  return `${fmt(start)} – ${fmt(end)}`;
 }
 // ── palette ───────────────────────────────────────────────────────────────────
 const C = {
@@ -175,6 +208,18 @@ export default function App() {
   const [prayerPoints, setPrayerPoints] = useState("");
   const [author, setAuthor] = useState("");
   const [photos, setPhotos] = useState([]);
+  // ── Weekly Update state ──────────────────────────────────────────────────
+  const [selectedWeek, setSelectedWeek] = useState(() => defaultWeekFor(CURRENT_YEAR, CURRENT_MONTH));
+  const [weeklyRows, setWeeklyRows] = useState([]); // all weekly entries for activeHouse in the selected month
+  const [weeklyLoading, setWeeklyLoading] = useState(false);
+  const [weeklySaving, setWeeklySaving] = useState(false);
+  const [wNotes, setWNotes] = useState("");
+  const [wHighlights, setWHighlights] = useState("");
+  const [wPrayer, setWPrayer] = useState("");
+  const [wAuthor, setWAuthor] = useState("");
+  const [wPhotos, setWPhotos] = useState([]);
+  const [weeklyOutput, setWeeklyOutput] = useState("");
+  const weeklyPhotoInputRef = useRef();
   // ── Needs Tracker state ──────────────────────────────────────────────────
   const [needs, setNeeds] = useState([]);
   const [needsLoading, setNeedsLoading] = useState(false);
@@ -196,6 +241,30 @@ export default function App() {
     loadCurrentEntry();
     loadMonthsWithData();
   }, [activeHouse, selectedYear, selectedMonth]);
+  useEffect(() => {
+    setSelectedWeek(defaultWeekFor(selectedYear, selectedMonth));
+  }, [selectedYear, selectedMonth]);
+  useEffect(() => {
+    let cancelled = false;
+    setWeeklyLoading(true);
+    setWeeklyRows([]);
+    const weeks = weeksInMonth(selectedYear, selectedMonth);
+    loadWeeklyRange(activeHouse, weeks[0], weeks[weeks.length - 1]).then(rows => {
+      if (cancelled) return;
+      setWeeklyRows(rows);
+      setWeeklyLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [activeHouse, selectedYear, selectedMonth]);
+  const weeklyEntry = weeklyRows.find(r => r.week_start === selectedWeek) || null;
+  useEffect(() => {
+    setWNotes(weeklyEntry?.notes || "");
+    setWHighlights(weeklyEntry?.highlights || "");
+    setWPrayer(weeklyEntry?.prayer_points || "");
+    setWAuthor(weeklyEntry?.author || "");
+    setWPhotos(weeklyEntry?.photos || []);
+    setWeeklyOutput("");
+  }, [activeHouse, selectedWeek, weeklyEntry?.updated_at]);
   useEffect(() => {
     if (activeTab === "newsletter") loadAllForNewsletter();
   }, [activeTab, selectedYear, selectedMonth]);
@@ -236,6 +305,60 @@ export default function App() {
     setSaving(false);
     loadMonthsWithData();
     loadCurrentEntry();
+  }
+  async function handleSaveWeekly() {
+    setWeeklySaving(true);
+    const ok = await saveWeeklyEntry(activeHouse, selectedWeek, {
+      notes: wNotes,
+      highlights: wHighlights,
+      prayer_points: wPrayer,
+      author: wAuthor,
+      photos: wPhotos,
+    });
+    setStatusMsg(ok ? `✓ Saved — week of ${weekLabel(selectedWeek)} · ${activeHouse}` : "Save failed. Check your connection.");
+    setTimeout(() => setStatusMsg(""), 3500);
+    if (ok) {
+      const weeks = weeksInMonth(selectedYear, selectedMonth);
+      setWeeklyRows(await loadWeeklyRange(activeHouse, weeks[0], weeks[weeks.length - 1]));
+    }
+    setWeeklySaving(false);
+  }
+  function handleWeeklyPhotoAdd(e) {
+    const files = Array.from(e.target.files);
+    files.forEach(f => {
+      const reader = new FileReader();
+      reader.onload = ev => setWPhotos(prev => [...prev, ev.target.result]);
+      reader.readAsDataURL(f);
+    });
+    e.target.value = "";
+  }
+  async function generateWeeklySocial() {
+    if (!wNotes && !wHighlights) return;
+    setGenerating(true); setWeeklyOutput("");
+    const prompt = `You are writing a quick weekly social media update for Hope For The Nations, a Christian nonprofit.
+House: ${activeHouse}
+Week: ${weekLabel(selectedWeek)}, ${selectedYear}
+This week's update: ${wNotes}
+Highlights: ${wHighlights}
+Prayer Points: ${wPrayer}
+Write one short Facebook/Instagram post (2–3 sentences) sharing what happened at this home this week, ending with a call to prayer. Add 3 relevant hashtags. Faith-centered and uplifting. No em dashes.`;
+    const out = await callClaude("You write social media content for a Christian nonprofit.", prompt);
+    setWeeklyOutput(out);
+    setGenerating(false);
+  }
+  // Append this month's weekly updates into the monthly Log fields, so the monthly
+  // entry can be built from the weeks instead of retyped.
+  function pullInWeeklyUpdates() {
+    const join = (field) => weeklyRows
+      .filter(r => (r[field] || "").trim())
+      .map(r => `Week of ${weekLabel(r.week_start)}: ${r[field].trim()}`)
+      .join("\n");
+    const append = (prev, add) => !add ? prev : (prev.trim() ? `${prev.trim()}\n\n${add}` : add);
+    setNotes(prev => append(prev, join("notes")));
+    setHighlights(prev => append(prev, join("highlights")));
+    setPrayerPoints(prev => append(prev, join("prayer_points")));
+    const weeklyPhotos = weeklyRows.flatMap(r => r.photos || []);
+    setPhotos(prev => [...prev, ...weeklyPhotos.filter(p => !prev.includes(p))]);
   }
   function handlePhotoAdd(e) {
     const files = Array.from(e.target.files);
@@ -434,9 +557,9 @@ Keep both faith-centered and uplifting. No em dashes. No repeated phrases betwee
                   ))}
                 </div>
                 <div className="tabs">
-                  {["log", "social"].map(t => (
+                  {["log", "weekly", "social"].map(t => (
                     <div key={t} className={`tab ${activeTab === t ? "active" : ""}`} onClick={() => setActiveTab(t)}>
-                      {t === "log" ? "📝 Log Updates" : "📱 Social Media"}
+                      {t === "log" ? "📝 Log Updates" : t === "weekly" ? "🗓️ Weekly Update" : "📱 Social Media"}
                     </div>
                   ))}
                 </div>
@@ -454,6 +577,12 @@ Keep both faith-centered and uplifting. No em dashes. No repeated phrases betwee
                   <div className="loading"><div className="dot"/><div className="dot"/><div className="dot"/> Loading...</div>
                 ) : (
                   <>
+                    {weeklyRows.length > 0 && (
+                      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",background:C.teallt,border:"1px solid #B2D8D2",borderRadius:8,padding:"9px 12px",fontSize:13,color:C.teal}}>
+                        <span>🗓️ {weeklyRows.length} weekly update{weeklyRows.length !== 1 ? "s" : ""} logged this month.</span>
+                        <button className="btn btn-secondary btn-sm" onClick={pullInWeeklyUpdates}>Pull into this month's notes</button>
+                      </div>
+                    )}
                     <label>Your Name</label>
                     <input type="text" placeholder="Who is logging this update?" value={author} onChange={e => setAuthor(e.target.value)} />
                     <label>Updates / Monthly Notes</label>
@@ -491,6 +620,74 @@ Keep both faith-centered and uplifting. No em dashes. No repeated phrases betwee
                           <span className={`copy-flash ${copyFlash ? "show" : ""}`}>{copyFlash}</span>
                         </div>
                         <div className="output-box">{nlOutput}</div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {/* WEEKLY TAB */}
+            {activeTab === "weekly" && (
+              <div className="card">
+                <div className="card-title">
+                  Week of {weekLabel(selectedWeek)} <span>· {activeHouse}</span>
+                  {weeklyEntry && <span className="tag filled">Saved</span>}
+                  {weeklyEntry?.author && <span className="author-tag">by {weeklyEntry.author}</span>}
+                </div>
+                <div className="month-row" style={{marginBottom:6}}>
+                  {weeksInMonth(selectedYear, selectedMonth).map(w => {
+                    const has = weeklyRows.some(r => r.week_start === w);
+                    return (
+                      <button key={w}
+                        className={`month-btn ${selectedWeek === w ? "active" : ""} ${has ? "has-data" : ""}`}
+                        onClick={() => setSelectedWeek(w)}>
+                        {weekLabel(w)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div style={{fontSize:12,color:C.muted}}>Weeks run Monday to Sunday and are listed under the month their Monday falls in.</div>
+                {weeklyLoading ? (
+                  <div className="loading"><div className="dot"/><div className="dot"/><div className="dot"/> Loading...</div>
+                ) : (
+                  <>
+                    <label>Your Name</label>
+                    <input type="text" placeholder="Who is logging this update?" value={wAuthor} onChange={e => setWAuthor(e.target.value)} />
+                    <label>This Week's Update</label>
+                    <textarea placeholder="What happened this week? Visits, activities, news, needs..." value={wNotes} onChange={e => setWNotes(e.target.value)} rows={4} />
+                    <label>Highlights & Praise Reports</label>
+                    <textarea placeholder="Wins and answered prayers this week..." value={wHighlights} onChange={e => setWHighlights(e.target.value)} rows={2} />
+                    <label>Prayer Points</label>
+                    <textarea placeholder="Prayer needs for this week..." value={wPrayer} onChange={e => setWPrayer(e.target.value)} rows={2} />
+                    <label>Photos</label>
+                    <div className="photo-strip">
+                      {wPhotos.map((p, i) => (
+                        <div key={i} style={{position:"relative"}}>
+                          <img src={p} alt="" className="photo-thumb" />
+                          <button onClick={() => setWPhotos(prev => prev.filter((_,j) => j!==i))}
+                            style={{position:"absolute",top:-6,right:-6,background:C.danger,color:"#fff",border:"none",borderRadius:"50%",width:18,height:18,fontSize:11,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
+                        </div>
+                      ))}
+                      <div className="photo-add" onClick={() => weeklyPhotoInputRef.current.click()}>+</div>
+                      <input ref={weeklyPhotoInputRef} type="file" accept="image/*" multiple style={{display:"none"}} onChange={handleWeeklyPhotoAdd} />
+                    </div>
+                    <div style={{marginTop:18,display:"flex",gap:10,flexWrap:"wrap"}}>
+                      <button className="btn btn-primary" onClick={handleSaveWeekly} disabled={weeklySaving}>
+                        {weeklySaving ? "Saving..." : "💾 Save Weekly Update"}
+                      </button>
+                      <button className="btn btn-teal" onClick={generateWeeklySocial} disabled={generating || (!wNotes && !wHighlights)}>
+                        {generating ? "Generating..." : "📱 Draft Weekly Post"}
+                      </button>
+                    </div>
+                    {generating && <div className="loading" style={{marginTop:12}}><div className="dot"/><div className="dot"/><div className="dot"/> Writing...</div>}
+                    {weeklyOutput && (
+                      <div style={{marginTop:14}}>
+                        <div style={{display:"flex",alignItems:"center",gap:8}}>
+                          <div className="output-label">Weekly Post</div>
+                          <button className="btn btn-secondary btn-sm" onClick={() => copyText(weeklyOutput)}>Copy</button>
+                          <span className={`copy-flash ${copyFlash ? "show" : ""}`}>{copyFlash}</span>
+                        </div>
+                        <div className="output-box">{weeklyOutput}</div>
                       </div>
                     )}
                   </>
