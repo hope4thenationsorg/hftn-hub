@@ -48,36 +48,30 @@ function parseLocalDate(dateStr) {
   return new Date(y, m - 1, d);
 }
 // ── week helpers ──────────────────────────────────────────────────────────────
-// A week is identified by its Monday, as a local "YYYY-MM-DD" string.
-function toDateStr(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// Weeks start on the 1st of each month: days 1–7, 8–14, 15–21, 22–28, then a
+// short last week from the 29th to the end of the month (none in a 28-day February).
+// A week is identified by its first day, as a local "YYYY-MM-DD" string.
+const WEEK_START_DAYS = [1, 8, 15, 22, 29];
+function toDateStr(year, month, day) {
+  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
-function mondayOf(d) {
-  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
-  return m;
+function daysInMonth(year, month) {
+  return new Date(year, month + 1, 0).getDate();
 }
-// Weeks belong to the month their Monday falls in, so every week appears under exactly one month.
 function weeksInMonth(year, month) {
-  const d = new Date(year, month, 1);
-  d.setDate(d.getDate() + ((8 - d.getDay()) % 7)); // first Monday on or after the 1st
-  const weeks = [];
-  while (d.getMonth() === month) {
-    weeks.push(toDateStr(d));
-    d.setDate(d.getDate() + 7);
-  }
-  return weeks;
+  const last = daysInMonth(year, month);
+  return WEEK_START_DAYS.filter(d => d <= last).map(d => toDateStr(year, month, d));
 }
 function defaultWeekFor(year, month) {
-  const weeks = weeksInMonth(year, month);
-  const thisWeek = toDateStr(mondayOf(new Date()));
-  return weeks.includes(thisWeek) ? thisWeek : weeks[0];
+  const today = new Date();
+  if (today.getFullYear() !== year || today.getMonth() !== month) return weeksInMonth(year, month)[0];
+  return toDateStr(year, month, Math.floor((today.getDate() - 1) / 7) * 7 + 1);
 }
 function weekLabel(weekStart) {
   const start = parseLocalDate(weekStart);
-  const end = new Date(start); end.setDate(end.getDate() + 6);
-  const fmt = d => `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
-  return `${fmt(start)} – ${fmt(end)}`;
+  const endDay = Math.min(start.getDate() + 6, daysInMonth(start.getFullYear(), start.getMonth()));
+  const mon = MONTHS[start.getMonth()].slice(0, 3);
+  return endDay === start.getDate() ? `${mon} ${endDay}` : `${mon} ${start.getDate()} – ${endDay}`;
 }
 // ── palette ───────────────────────────────────────────────────────────────────
 const C = {
@@ -646,7 +640,7 @@ Keep both faith-centered and uplifting. No em dashes. No repeated phrases betwee
                     );
                   })}
                 </div>
-                <div style={{fontSize:12,color:C.muted}}>Weeks run Monday to Sunday and are listed under the month their Monday falls in.</div>
+                <div style={{fontSize:12,color:C.muted}}>Weeks start on the 1st of the month (1–7, 8–14, 15–21, 22–28), and the last week runs from the 29th to the end of the month.</div>
                 {weeklyLoading ? (
                   <div className="loading"><div className="dot"/><div className="dot"/><div className="dot"/> Loading...</div>
                 ) : (

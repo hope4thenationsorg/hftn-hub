@@ -38,13 +38,15 @@ create policy "Allow all access" on house_entries
 ─────────────────────────────────────
 
    Then run this second block for Weekly Updates (one row per house per
-   week; week_start is always the Monday of that week):
+   week). Weeks start on the 1st of each month: days 1-7, 8-14, 15-21,
+   22-28, and a short last week from the 29th to the end of the month,
+   so week_start is always the 1st, 8th, 15th, 22nd or 29th:
 
 ─────────────────────────────────────
 create table house_weekly_entries (
   id uuid default gen_random_uuid() primary key,
   house text not null,
-  week_start date not null check (extract(isodow from week_start) = 1),
+  week_start date not null check (extract(day from week_start) in (1, 8, 15, 22, 29)),
   notes text,
   highlights text,
   prayer_points text,

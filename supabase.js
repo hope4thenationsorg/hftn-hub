@@ -92,7 +92,7 @@ export async function deleteNeed(id) {
 }
 
 // ── DB helpers — weekly house updates ──────────────────────────────────────
-// Weeks are keyed by their Monday, stored as a plain DATE ("YYYY-MM-DD").
+// Weeks are keyed by their first day (the 1st, 8th, 15th, 22nd or 29th of the month), stored as a plain DATE ("YYYY-MM-DD").
 export async function loadWeeklyRange(house, fromDate, toDate) {
   const { data, error } = await supabase
     .from('house_weekly_entries')
