@@ -37,6 +37,29 @@ create policy "Allow all access" on house_entries
   for all using (true) with check (true);
 ─────────────────────────────────────
 
+   Then run this second block for Weekly Updates (one row per house per
+   week; week_start is always the Monday of that week):
+
+─────────────────────────────────────
+create table house_weekly_entries (
+  id uuid default gen_random_uuid() primary key,
+  house text not null,
+  week_start date not null check (extract(isodow from week_start) = 1),
+  notes text,
+  highlights text,
+  prayer_points text,
+  author text,
+  photos jsonb default '[]',
+  updated_at timestamptz default now(),
+  unique(house, week_start)
+);
+
+alter table house_weekly_entries enable row level security;
+
+create policy "Allow all access" on house_weekly_entries
+  for all using (true) with check (true);
+─────────────────────────────────────
+
 6. Go to Project Settings → API (left sidebar)
    - Copy "Project URL" → this is your VITE_SUPABASE_URL
    - Copy "anon public" key → this is your VITE_SUPABASE_ANON_KEY

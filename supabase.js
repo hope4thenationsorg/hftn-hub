@@ -90,3 +90,24 @@ export async function deleteNeed(id) {
     .eq('id', id)
   return !error
 }
+
+// ── DB helpers — weekly house updates ──────────────────────────────────────
+// Weeks are keyed by their Monday, stored as a plain DATE ("YYYY-MM-DD").
+export async function loadWeeklyRange(house, fromDate, toDate) {
+  const { data, error } = await supabase
+    .from('house_weekly_entries')
+    .select('*')
+    .eq('house', house)
+    .gte('week_start', fromDate)
+    .lte('week_start', toDate)
+    .order('week_start', { ascending: true })
+  if (error || !data) return []
+  return data
+}
+export async function saveWeeklyEntry(house, weekStart, fields) {
+  const payload = { house, week_start: weekStart, ...fields, updated_at: new Date().toISOString() }
+  const { error } = await supabase
+    .from('house_weekly_entries')
+    .upsert(payload, { onConflict: 'house,week_start' })
+  return !error
+}
