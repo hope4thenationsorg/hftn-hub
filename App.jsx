@@ -302,15 +302,15 @@ export default function App() {
   }
   async function handleSaveWeekly() {
     setWeeklySaving(true);
-    const ok = await saveWeeklyEntry(activeHouse, selectedWeek, {
+    const { ok, error } = await saveWeeklyEntry(activeHouse, selectedWeek, {
       notes: wNotes,
       highlights: wHighlights,
       prayer_points: wPrayer,
       author: wAuthor,
       photos: wPhotos,
     });
-    setStatusMsg(ok ? `✓ Saved — week of ${weekLabel(selectedWeek)} · ${activeHouse}` : "Save failed. Check your connection.");
-    setTimeout(() => setStatusMsg(""), 3500);
+    setStatusMsg(ok ? `✓ Saved — week of ${weekLabel(selectedWeek)} · ${activeHouse}` : `Weekly update not saved: ${error}`);
+    setTimeout(() => setStatusMsg(""), ok ? 3500 : 15000);
     if (ok) {
       const weeks = weeksInMonth(selectedYear, selectedMonth);
       setWeeklyRows(await loadWeeklyRange(activeHouse, weeks[0], weeks[weeks.length - 1]));
