@@ -109,5 +109,7 @@ export async function saveWeeklyEntry(house, weekStart, fields) {
   const { error } = await supabase
     .from('house_weekly_entries')
     .upsert(payload, { onConflict: 'house,week_start' })
-  return !error
+  if (error) console.error('Weekly update save failed:', error)
+  // Return the database's own message so the app can show why a save failed.
+  return { ok: !error, error: error ? (error.message || String(error)) : null }
 }
